@@ -8,6 +8,7 @@ secrets/
 
 # --- Рантайм-данные ---
 state.json
+limits_state.json
 *.log
 
 # --- Python ---

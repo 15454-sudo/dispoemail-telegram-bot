@@ -1,0 +1,101 @@
+name: Limits bot
+
+# Отдельный бот лимитов: работает на серверах GitHub.
+# Раз в час присылает остаток лимитов Token Harbor и минуты GitHub Actions.
+on:
+  workflow_dispatch:
+    inputs:
+      test_seconds:
+        description: "Тестовый прогон: сколько секунд работать (пусто = 20400)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 */5 * * *"
+
+concurrency:
+  group: limits-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  TOTAL_RUNTIME: ${{ inputs.test_seconds != '' && inputs.test_seconds || '20400' }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Восстановить состояние
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ -f limits_state.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -salt -in limits_state.enc -out limits_state.json -pass pass:"$STATE_KEY"
+            echo "✅ состояние восстановлено"
+          else
+            echo "ℹ️ limits_state.enc нет — старт с чистого состояния"
+          fi
+
+      # СТОРОЖ: перезапускает бота при падении и держит до конца окна.
+      - name: Запустить бота (сторож)
+        env:
+          LIMITS_BOT_TOKEN: ${{ secrets.LIMITS_BOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT_INTERVAL: "3600"
+        run: |
+          END=$(( $(date +%s) + TOTAL_RUNTIME ))
+          attempt=0
+          while :; do
+            REM=$(( END - $(date +%s) ))
+            if [ "$REM" -le 0 ]; then
+              echo "[сторож] время вышло — штатное завершение"
+              break
+            fi
+            attempt=$((attempt+1))
+            if [ "$attempt" -gt 100 ]; then
+              echo "[сторож] слишком много перезапусков — сдаюсь до следующего расписания"
+              break
+            fi
+            echo "[сторож] запуск #$attempt, осталось ${REM}с"
+            MAX_RUNTIME="$REM" python3 -u limits_bot.py
+            code=$?
+            if [ "$code" -eq 0 ]; then
+              echo "[сторож] бот завершился штатно"
+              break
+            fi
+            echo "[сторож] ⚠️ бот упал (код $code), перезапуск через 15с"
+            sleep 15
+          done
+
+      - name: Сохранить состояние
+        if: always()
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ ! -f limits_state.json ]; then
+            echo "limits_state.json нет — сохранять нечего"
+            exit 0
+          fi
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in limits_state.json -out limits_state.enc -pass pass:"$STATE_KEY"
+          rm -f limits_state.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+          git add limits_state.enc
+          if git diff --cached --quiet; then
+            echo "состояние не изменилось"
+          else
+            git commit -m "limits: состояние $(date -u +%FT%TZ)"
+            git push
+          fi
