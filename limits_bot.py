@@ -236,8 +236,14 @@ def pct_icon(p):
 # --------------------------------------------------------------------------- #
 #  Отчёт
 # --------------------------------------------------------------------------- #
+def mask_key(key):
+    key = str(key or "")
+    return (key[:14] + "…" + key[-4:]) if len(key) > 20 else "…"
+
+
 def build_report():
     accs = STATE.get("accounts", [])
+    id2num = {id(a): i + 1 for i, a in enumerate(accs)}
     now = datetime.now().strftime("%d.%m.%Y %H:%M")
     lines = ["📊 <b>Остаток лимитов</b>", "🕒 " + now, ""]
 
@@ -255,15 +261,21 @@ def build_report():
             for a in groups[mach]:
                 d = th_fetch(a["key"])
                 label = esc(a.get("label") or "аккаунт")
+                num = id2num.get(id(a), 0)
+                mask = mask_key(a.get("key"))
+                lines.append("<b>%d. %s</b>" % (num, label))
                 if d["used"] < 0:
-                    lines.append("• %s — ⚪ %s" % (label, esc(d.get("status"))))
+                    lines.append(
+                        "   🔑 <code>%s</code> — ⚪ %s"
+                        % (esc(mask), esc(d.get("status")))
+                    )
                     continue
                 left = d["left"]
                 extra = " · исчерпан" if d["exhausted"] and left <= 0 else ""
                 reset = (" · сброс " + esc(d["reset"])) if d.get("reset") else ""
                 lines.append(
-                    "• %s — %s <b>%d%%</b> (исп. %d%%)%s%s"
-                    % (label, pct_icon(left), left, d["used"], extra, reset)
+                    "   🔑 <code>%s</code> — %s <b>%d%%</b> (исп. %d%%)%s%s"
+                    % (esc(mask), pct_icon(left), left, d["used"], extra, reset)
                 )
             lines.append("")
 
@@ -342,6 +354,7 @@ def help_text():
     return (
         "🤖 <b>Бот лимитов</b>\n\n"
         "/report — прислать отчёт сейчас\n"
+        "/limits — то же, что /report\n"
         "/list — список аккаунтов\n"
         "/add — добавить аккаунт (по шагам)\n"
         "/add <code>ключ|название</code> — добавить одной строкой\n"
@@ -494,7 +507,7 @@ def handle_command(chat_id, text):
         if cmd == "/start":
             send_report(chat_id)
 
-    elif cmd == "/report":
+    elif cmd in ("/report", "/limits"):
         send_report(chat_id)
 
     elif cmd == "/list":
