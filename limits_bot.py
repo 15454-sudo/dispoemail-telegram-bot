@@ -262,20 +262,16 @@ def build_report():
                 d = th_fetch(a["key"])
                 label = esc(a.get("label") or "аккаунт")
                 num = id2num.get(id(a), 0)
-                mask = mask_key(a.get("key"))
                 lines.append("<b>%d. %s</b>" % (num, label))
                 if d["used"] < 0:
-                    lines.append(
-                        "   🔑 <code>%s</code> — ⚪ %s"
-                        % (esc(mask), esc(d.get("status")))
-                    )
+                    lines.append("   ⚪ %s" % esc(d.get("status")))
                     continue
                 left = d["left"]
                 extra = " · исчерпан" if d["exhausted"] and left <= 0 else ""
                 reset = (" · сброс " + esc(d["reset"])) if d.get("reset") else ""
                 lines.append(
-                    "   🔑 <code>%s</code> — %s <b>%d%%</b> (исп. %d%%)%s%s"
-                    % (esc(mask), pct_icon(left), left, d["used"], extra, reset)
+                    "   %s <b>%d%%</b> (исп. %d%%)%s%s"
+                    % (pct_icon(left), left, d["used"], extra, reset)
                 )
             lines.append("")
 
@@ -373,11 +369,9 @@ def account_list_text():
         return "Аккаунтов нет. Добавьте: /add"
     out = ["📇 <b>Аккаунты</b>"]
     for i, a in enumerate(accs, 1):
-        key = a.get("key", "")
-        masked = (key[:6] + "…" + key[-4:]) if len(key) > 12 else "…"
         out.append(
-            "%d. %s · %s · <code>%s</code>"
-            % (i, esc(a.get("label") or "—"), esc(a.get("machine") or "—"), masked)
+            "%d. %s · %s"
+            % (i, esc(a.get("label") or "—"), esc(a.get("machine") or "—"))
         )
     return "\n".join(out)
 
