@@ -1,12 +1,12 @@
 name: Limits bot
 
-# Отдельный бот лимитов: работает на серверах GitHub.
-# Раз в час присылает остаток лимитов Token Harbor и минуты GitHub Actions.
+# РћС‚РґРµР»СЊРЅС‹Р№ Р±РѕС‚ Р»РёРјРёС‚РѕРІ: СЂР°Р±РѕС‚Р°РµС‚ РЅР° СЃРµСЂРІРµСЂР°С… GitHub.
+# Р Р°Р· РІ С‡Р°СЃ РїСЂРёСЃС‹Р»Р°РµС‚ РѕСЃС‚Р°С‚РѕРє Р»РёРјРёС‚РѕРІ Token Harbor Рё РјРёРЅСѓС‚С‹ GitHub Actions.
 on:
   workflow_dispatch:
     inputs:
       test_seconds:
-        description: "Тестовый прогон: сколько секунд работать (пусто = 20400)"
+        description: "РўРµСЃС‚РѕРІС‹Р№ РїСЂРѕРіРѕРЅ: СЃРєРѕР»СЊРєРѕ СЃРµРєСѓРЅРґ СЂР°Р±РѕС‚Р°С‚СЊ (РїСѓСЃС‚Рѕ = 20400)"
         required: false
         default: ""
   schedule:
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
-      - name: Получить код
+      - name: РџРѕР»СѓС‡РёС‚СЊ РєРѕРґ
         uses: actions/checkout@v4
 
       - name: Python
@@ -36,55 +36,57 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Восстановить состояние
+      - name: Р’РѕСЃСЃС‚Р°РЅРѕРІРёС‚СЊ СЃРѕСЃС‚РѕСЏРЅРёРµ
         env:
           STATE_KEY: ${{ secrets.STATE_KEY }}
         run: |
           if [ -f limits_state.enc ]; then
             openssl enc -d -aes-256-cbc -pbkdf2 -salt -in limits_state.enc -out limits_state.json -pass pass:"$STATE_KEY"
-            echo "✅ состояние восстановлено"
+            echo "вњ… СЃРѕСЃС‚РѕСЏРЅРёРµ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРѕ"
           else
-            echo "ℹ️ limits_state.enc нет — старт с чистого состояния"
+            echo "в„№пёЏ limits_state.enc РЅРµС‚ вЂ” СЃС‚Р°СЂС‚ СЃ С‡РёСЃС‚РѕРіРѕ СЃРѕСЃС‚РѕСЏРЅРёСЏ"
           fi
 
-      # СТОРОЖ: перезапускает бота при падении и держит до конца окна.
-      - name: Запустить бота (сторож)
+      # РЎРўРћР РћР–: РїРµСЂРµР·Р°РїСѓСЃРєР°РµС‚ Р±РѕС‚Р° РїСЂРё РїР°РґРµРЅРёРё Рё РґРµСЂР¶РёС‚ РґРѕ РєРѕРЅС†Р° РѕРєРЅР°.
+      - name: Р—Р°РїСѓСЃС‚РёС‚СЊ Р±РѕС‚Р° (СЃС‚РѕСЂРѕР¶)
         env:
           LIMITS_BOT_TOKEN: ${{ secrets.LIMITS_BOT_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPORT_INTERVAL: "3600"
+          OPENCODE_API: ${{ secrets.OPENCODE_API }}
+          OPENCODE_PASSWORD: ${{ secrets.OPENCODE_PASSWORD }}
         run: |
           END=$(( $(date +%s) + TOTAL_RUNTIME ))
           attempt=0
           while :; do
             REM=$(( END - $(date +%s) ))
             if [ "$REM" -le 0 ]; then
-              echo "[сторож] время вышло — штатное завершение"
+              echo "[СЃС‚РѕСЂРѕР¶] РІСЂРµРјСЏ РІС‹С€Р»Рѕ вЂ” С€С‚Р°С‚РЅРѕРµ Р·Р°РІРµСЂС€РµРЅРёРµ"
               break
             fi
             attempt=$((attempt+1))
             if [ "$attempt" -gt 100 ]; then
-              echo "[сторож] слишком много перезапусков — сдаюсь до следующего расписания"
+              echo "[СЃС‚РѕСЂРѕР¶] СЃР»РёС€РєРѕРј РјРЅРѕРіРѕ РїРµСЂРµР·Р°РїСѓСЃРєРѕРІ вЂ” СЃРґР°СЋСЃСЊ РґРѕ СЃР»РµРґСѓСЋС‰РµРіРѕ СЂР°СЃРїРёСЃР°РЅРёСЏ"
               break
             fi
-            echo "[сторож] запуск #$attempt, осталось ${REM}с"
+            echo "[СЃС‚РѕСЂРѕР¶] Р·Р°РїСѓСЃРє #$attempt, РѕСЃС‚Р°Р»РѕСЃСЊ ${REM}СЃ"
             MAX_RUNTIME="$REM" python3 -u limits_bot.py
             code=$?
             if [ "$code" -eq 0 ]; then
-              echo "[сторож] бот завершился штатно"
+              echo "[СЃС‚РѕСЂРѕР¶] Р±РѕС‚ Р·Р°РІРµСЂС€РёР»СЃСЏ С€С‚Р°С‚РЅРѕ"
               break
             fi
-            echo "[сторож] ⚠️ бот упал (код $code), перезапуск через 15с"
+            echo "[СЃС‚РѕСЂРѕР¶] вљ пёЏ Р±РѕС‚ СѓРїР°Р» (РєРѕРґ $code), РїРµСЂРµР·Р°РїСѓСЃРє С‡РµСЂРµР· 15СЃ"
             sleep 15
           done
 
-      - name: Сохранить состояние
+      - name: РЎРѕС…СЂР°РЅРёС‚СЊ СЃРѕСЃС‚РѕСЏРЅРёРµ
         if: always()
         env:
           STATE_KEY: ${{ secrets.STATE_KEY }}
         run: |
           if [ ! -f limits_state.json ]; then
-            echo "limits_state.json нет — сохранять нечего"
+            echo "limits_state.json РЅРµС‚ вЂ” СЃРѕС…СЂР°РЅСЏС‚СЊ РЅРµС‡РµРіРѕ"
             exit 0
           fi
           openssl enc -aes-256-cbc -pbkdf2 -salt -in limits_state.json -out limits_state.enc -pass pass:"$STATE_KEY"
@@ -94,8 +96,8 @@ jobs:
           git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
           git add limits_state.enc
           if git diff --cached --quiet; then
-            echo "состояние не изменилось"
+            echo "СЃРѕСЃС‚РѕСЏРЅРёРµ РЅРµ РёР·РјРµРЅРёР»РѕСЃСЊ"
           else
-            git commit -m "limits: состояние $(date -u +%FT%TZ)"
+            git commit -m "limits: СЃРѕСЃС‚РѕСЏРЅРёРµ $(date -u +%FT%TZ)"
             git push
           fi
