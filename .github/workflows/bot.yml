@@ -4,6 +4,11 @@ name: DispoEmail bot
 # Токен бота и ключ шифрования состояния берутся из Secrets — в коде их нет.
 on:
   workflow_dispatch:          # ручной запуск (кнопка Run workflow)
+    inputs:
+      test_seconds:
+        description: "Тестовый прогон: сколько секунд работать (пусто = 20400)"
+        required: false
+        default: ""
   schedule:
     - cron: "0 */5 * * *"     # каждые 5 часов; задания перекрываются через очередь
 
@@ -16,7 +21,8 @@ permissions:
   contents: write             # нужно, чтобы сохранять состояние обратно в репозиторий
 
 env:
-  TOTAL_RUNTIME: "20400"      # 5ч40м на всё задание (лимит GitHub — 6ч)
+  # 5ч40м по умолчанию; при ручном запуске можно задать тестовое время
+  TOTAL_RUNTIME: ${{ inputs.test_seconds != '' && inputs.test_seconds || '20400' }}
 
 jobs:
   run:
