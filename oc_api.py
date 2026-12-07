@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""РЈСЃС‚Р°РЅРѕРІРєР° РєР»СЋС‡РµР№ Token Harbor РІ OpenCode С‡РµСЂРµР· РѕС„РёС†РёР°Р»СЊРЅС‹Р№ HTTP API.
+"""Установка ключей Token Harbor в OpenCode через официальный HTTP API.
 
-РСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ Р±РѕС‚РѕРј Р»РёРјРёС‚РѕРІ: РєРѕРіРґР° РїСЂРёС…РѕРґРёС‚ РЅРѕРІС‹Р№ Р°РєРєР°СѓРЅС‚, РѕРЅ РєР»Р°РґС‘С‚СЃСЏ РІ
-С…СЂР°РЅРёР»РёС‰Рµ СѓС‡С‘С‚РЅС‹С… РґР°РЅРЅС‹С… OpenCode (С‚Р°Р±Р»РёС†Р° credential), РїРѕСЃР»Рµ С‡РµРіРѕ
-account-rotator РїРѕРґС…РІР°С‚С‹РІР°РµС‚ РµРіРѕ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё.
+Используется ботом лимитов: когда приходит новый аккаунт, он кладётся в
+хранилище учётных данных OpenCode (таблица credential), после чего
+account-rotator подхватывает его автоматически.
 
 API: POST /api/credential  {integrationID,label,value:{type:"key",key},activate}
-РђРІС‚РѕСЂРёР·Р°С†РёСЏ: HTTP Basic, Р»РѕРіРёРЅ "opencode", РїР°СЂРѕР»СЊ РёР· service.json.
+Авторизация: HTTP Basic, логин "opencode", пароль из service.json.
 """
 
 import base64
@@ -56,7 +56,7 @@ def _request(method, path, body=None, timeout=25):
 
 
 def list_accounts():
-    """РЎРїРёСЃРѕРє РєР»СЋС‡РµРІС‹С… СѓС‡С‘С‚РѕРє tokenharbor: [{id,label,key,active}]. None РїСЂРё РѕС€РёР±РєРµ."""
+    """Список ключевых учёток tokenharbor: [{id,label,key,active}]. None при ошибке."""
     status, data = _request("GET", "/api/credential")
     if status != 200 or not isinstance(data, dict):
         return None, "HTTP %s: %s" % (status, data)
@@ -99,23 +99,23 @@ def next_label():
 
 
 def install(key, label=None, activate=False):
-    """Р”РѕР±Р°РІРёС‚СЊ РєР»СЋС‡. Р’РѕР·РІСЂР°С‰Р°РµС‚ (ok, message, entry|None)."""
+    """Добавить ключ. Возвращает (ok, message, entry|None)."""
     key = (key or "").strip()
     label = (label or "").strip() or None
     if len(key) < 12:
-        return False, "РєР»СЋС‡ СЃР»РёС€РєРѕРј РєРѕСЂРѕС‚РєРёР№", None
+        return False, "ключ слишком короткий", None
 
     existing = find_by_key(key)
     if existing:
         return (
             True,
-            "СѓР¶Рµ Р±С‹Р» РґРѕР±Р°РІР»РµРЅ РєР°Рє В«%sВ»" % (existing["label"] or existing["id"]),
+            "уже был добавлен как «%s»" % (existing["label"] or existing["id"]),
             existing,
         )
 
     accounts, err = list_accounts()
     if accounts is None:
-        return False, "OpenCode API РЅРµРґРѕСЃС‚СѓРїРµРЅ (%s)" % err, None
+        return False, "OpenCode API недоступен (%s)" % err, None
 
     label = label or next_label()
     status, data = _request(
@@ -130,7 +130,7 @@ def install(key, label=None, activate=False):
     )
     if status in (200, 201) and isinstance(data, dict):
         entry = data.get("data") or {}
-        return True, "РґРѕР±Р°РІР»РµРЅ РєР°Рє В«%sВ»" % (entry.get("label") or label), entry
+        return True, "добавлен как «%s»" % (entry.get("label") or label), entry
     return False, "HTTP %s: %s" % (status, data), None
 
 
@@ -140,10 +140,10 @@ def remove(credential_id=None, key=None):
         if found:
             credential_id = found.get("id")
     if not credential_id:
-        return False, "РЅРµС‚ id"
+        return False, "нет id"
     status, data = _request(
         "DELETE", "/api/credential/" + urllib.parse.quote(str(credential_id), safe="")
     )
     if status in (200, 204):
-        return True, "СѓРґР°Р»С‘РЅ"
+        return True, "удалён"
     return False, "HTTP %s: %s" % (status, data)
