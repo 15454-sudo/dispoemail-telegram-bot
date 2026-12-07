@@ -27,7 +27,7 @@ import uuid
 import urllib.parse
 import urllib.request
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import oc_api
 
@@ -152,6 +152,23 @@ def esc(t):
 
 
 # --------------------------------------------------------------------------- #
+#  Доступ (владелец). Чужие чаты игнорируются полностью.
+# --------------------------------------------------------------------------- #
+def allowed_ids():
+    """Кому разрешено пользоваться ботом: ALLOWED_CHAT_IDS (через запятую)
+    или текущие подписчики (владелец)."""
+    raw = (os.environ.get("ALLOWED_CHAT_IDS") or "").strip()
+    if raw:
+        return {x.strip() for x in raw.split(",") if x.strip()}
+    return {str(x) for x in STATE.get("subscribers", [])}
+
+
+def is_allowed(chat_id):
+    allow = allowed_ids()
+    return (not allow) or (str(chat_id) in allow)
+
+
+# --------------------------------------------------------------------------- #
 #  Данные лимитов
 # --------------------------------------------------------------------------- #
 def th_fetch(key):
@@ -241,6 +258,20 @@ def mask_key(key):
     return (key[:14] + "…" + key[-4:]) if len(key) > 20 else "…"
 
 
+def approx_reset(a):
+    """Примерная дата сброса недельного лимита: +7 дней от добавления ключа."""
+    ts = (a or {}).get("added_at")
+    if not ts:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except Exception:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return "~" + (dt + timedelta(days=7)).strftime("%d.%m")
+
+
 def build_report():
     accs = STATE.get("accounts", [])
     id2num = {id(a): i + 1 for i, a in enumerate(accs)}
@@ -268,7 +299,8 @@ def build_report():
                     continue
                 left = d["left"]
                 extra = " · исчерпан" if d["exhausted"] and left <= 0 else ""
-                reset = (" · сброс " + esc(d["reset"])) if d.get("reset") else ""
+                reset_txt = d.get("reset") or approx_reset(a)
+                reset = (" · сброс " + esc(reset_txt)) if reset_txt else ""
                 lines.append(
                     "   %s <b>%d%%</b> (исп. %d%%)%s%s"
                     % (pct_icon(left), left, d["used"], extra, reset)
@@ -429,7 +461,8 @@ def _store_account(key, label, machine):
             a["machine"] = machine
             return True, "уже был в списке"
     ok, msg, entry = oc_api.install(key, label)
-    item = {"key": key, "label": label, "machine": machine}
+    item = {"key": key, "label": label, "machine": machine,
+            "added_at": datetime.now(timezone.utc).isoformat()}
     if entry:
         item["oc_id"] = entry.get("id")
         if entry.get("label"):
@@ -797,10 +830,14 @@ def updates_loop():
                 save_state()
                 try:
                     if "callback_query" in upd:
-                        handle_callback(upd["callback_query"])
+                        cb = upd["callback_query"]
+                        if is_allowed(cb.get("message", {}).get("chat", {}).get("id")):
+                            handle_callback(cb)
                     elif "message" in upd:
                         m = upd["message"]
                         cid = m["chat"]["id"]
+                        if not is_allowed(cid):
+                            continue
                         if m.get("document"):
                             doc = m["document"]
                             name = (doc.get("file_name") or "").lower()
