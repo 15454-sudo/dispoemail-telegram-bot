@@ -298,16 +298,56 @@ def machine_markup():
     }
 
 
+def label_suggestions():
+    """Варианты названий: следующие свободные «Token Harbor N»."""
+    used = 0
+    for a in STATE.get("accounts", []):
+        m = re.search(r"(\d+)\s*$", str(a.get("label") or ""))
+        if m:
+            used = max(used, int(m.group(1)))
+        else:
+            used = max(used, 1)
+    out = []
+    for n in range(used + 1, used + 4):
+        out.append("Token Harbor" if n == 1 else "Token Harbor %d" % n)
+    return out
+
+
+def label_markup():
+    rows = [[{"text": s, "callback_data": "label:" + s}] for s in label_suggestions()]
+    rows.append([{"text": "✏️ Своё название", "callback_data": "label:__custom__"}])
+    return {"inline_keyboard": rows}
+
+
+def accounts_markup(prefix, title="Выберите аккаунт"):
+    accs = STATE.get("accounts", [])
+    rows = []
+    for i, a in enumerate(accs):
+        label = a.get("label") or ("аккаунт %d" % (i + 1))
+        tag = {"phone": "📱", "pc": "💻", "both": "📱+💻"}.get(
+            a.get("machine") or "", a.get("machine") or "—"
+        )
+        rows.append(
+            [
+                {
+                    "text": "%d. %s %s" % (i + 1, label, tag),
+                    "callback_data": "%s:%d" % (prefix, i),
+                }
+            ]
+        )
+    return {"inline_keyboard": rows}
+
+
 def help_text():
     return (
         "🤖 <b>Бот лимитов</b>\n\n"
         "/report — прислать отчёт сейчас\n"
         "/list — список аккаунтов\n"
         "/add — добавить аккаунт (по шагам)\n"
-        "/add <code>ключ|название|машина</code> — добавить одной строкой\n"
-        "  машина: phone / pc / both (ключ сразу ставится в OpenCode)\n"
-        "/del &lt;номер&gt; — удалить аккаунт\n"
-        "/machine &lt;номер&gt; — сменить машину\n"
+        "/add <code>ключ|название</code> — добавить одной строкой\n"
+        "  ключ сразу ставится в OpenCode — обе машины (телефон и ПК)\n"
+        "/del — удалить аккаунт (выбор кнопками)\n"
+        "/machine — сменить машину (выбор кнопками)\n"
         "/stop — отключить ежечасную рассылку\n"
         "/help — эта справка\n\n"
         "Отчёт приходит автоматически каждый час."
@@ -478,7 +518,7 @@ def handle_command(chat_id, text):
             bits = [b.strip() for b in arg.split("|")]
             key = bits[0] if bits else ""
             label = bits[1] if len(bits) > 1 and bits[1] else "аккаунт"
-            machine = bits[2] if len(bits) > 2 and bits[2] else "phone"
+            machine = bits[2] if len(bits) > 2 and bits[2] else "both"
             add_account(chat_id, key, label, machine)
         else:
             STATE.setdefault("pending", {})[str(chat_id)] = {"step": "key"}
@@ -490,12 +530,18 @@ def handle_command(chat_id, text):
             )
 
     elif cmd == "/del":
+        accs = STATE.get("accounts", [])
+        if not accs:
+            tg_send(chat_id, "Аккаунтов нет. /add")
+            return
+        if not arg:
+            tg_send(chat_id, "🗑 Выберите аккаунт для удаления:", accounts_markup("del"))
+            return
         try:
             n = int(arg)
         except ValueError:
             tg_send(chat_id, "Использование: /del &lt;номер&gt;")
             return
-        accs = STATE.get("accounts", [])
         if 1 <= n <= len(accs):
             removed = accs.pop(n - 1)
             save_state()
@@ -508,12 +554,22 @@ def handle_command(chat_id, text):
             tg_send(chat_id, "Нет аккаунта с таким номером. /list")
 
     elif cmd == "/machine":
+        accs = STATE.get("accounts", [])
+        if not accs:
+            tg_send(chat_id, "Аккаунтов нет. /add")
+            return
+        if not arg:
+            tg_send(
+                chat_id,
+                "Выберите аккаунт, которому сменить машину:",
+                accounts_markup("pickmach"),
+            )
+            return
         try:
             n = int(arg)
         except ValueError:
             tg_send(chat_id, "Использование: /machine &lt;номер&gt;")
             return
-        accs = STATE.get("accounts", [])
         if 1 <= n <= len(accs):
             STATE.setdefault("pending", {})[str(chat_id)] = {
                 "step": "machine",
@@ -563,18 +619,14 @@ def handle_text(chat_id, text):
         save_state()
         tg_send(
             chat_id,
-            "✏️ Введите название аккаунта (например «Token Harbor PC»):",
-            {"force_reply": True},
+            "✏️ Выберите название аккаунта:",
+            label_markup(),
         )
         return
     if pend and pend.get("step") == "label":
-        STATE["pending"][str(chat_id)] = {
-            "step": "machine",
-            "key": pend["key"],
-            "label": text.strip(),
-        }
+        STATE.get("pending", {}).pop(str(chat_id), None)
         save_state()
-        tg_send(chat_id, "Куда отнести аккаунт?", machine_markup())
+        add_account(chat_id, pend["key"], text.strip(), "both")
         return
     if try_import_text(chat_id, text):
         return
@@ -586,6 +638,87 @@ def handle_callback(cb):
     data = cb.get("data", "")
     server_id = cb["id"]
     pend = STATE.get("pending", {}).get(str(chat_id))
+
+    if data.startswith("label:"):
+        name = data.split(":", 1)[1]
+        if pend and pend.get("step") == "label":
+            if name == "__custom__":
+                tg(
+                    "answerCallbackQuery",
+                    {"callback_query_id": server_id, "text": "Введите название"},
+                )
+                tg_send(
+                    chat_id,
+                    "✏️ Введите название аккаунта:",
+                    {"force_reply": True},
+                )
+                return
+            STATE.get("pending", {}).pop(str(chat_id), None)
+            save_state()
+            tg(
+                "answerCallbackQuery",
+                {"callback_query_id": server_id, "text": "Добавляю"},
+            )
+            add_account(chat_id, pend["key"], name, "both")
+        else:
+            tg(
+                "answerCallbackQuery",
+                {"callback_query_id": server_id, "text": "Неактуально"},
+            )
+        return
+
+    if data.startswith("del:"):
+        accs = STATE.get("accounts", [])
+        try:
+            idx = int(data.split(":", 1)[1])
+        except ValueError:
+            idx = -1
+        if 0 <= idx < len(accs):
+            removed = accs.pop(idx)
+            save_state()
+            note = ""
+            if removed.get("oc_id") or removed.get("key"):
+                ok, msg = oc_api.remove(removed.get("oc_id"), removed.get("key"))
+                note = "\nOpenCode: " + esc(msg)
+            tg(
+                "answerCallbackQuery",
+                {"callback_query_id": server_id, "text": "Удалено"},
+            )
+            tg_send(chat_id, "🗑 Удалён: " + esc(removed.get("label")) + note)
+        else:
+            tg(
+                "answerCallbackQuery",
+                {"callback_query_id": server_id, "text": "Неактуально"},
+            )
+        return
+
+    if data.startswith("pickmach:"):
+        accs = STATE.get("accounts", [])
+        try:
+            idx = int(data.split(":", 1)[1])
+        except ValueError:
+            idx = -1
+        if 0 <= idx < len(accs):
+            STATE.setdefault("pending", {})[str(chat_id)] = {
+                "step": "machine",
+                "index": idx,
+            }
+            save_state()
+            tg(
+                "answerCallbackQuery",
+                {"callback_query_id": server_id, "text": "Выберите машину"},
+            )
+            tg_send(
+                chat_id,
+                "Куда отнести «%s»?" % esc(accs[idx].get("label")),
+                machine_markup(),
+            )
+        else:
+            tg(
+                "answerCallbackQuery",
+                {"callback_query_id": server_id, "text": "Неактуально"},
+            )
+        return
 
     if data.startswith("machine:"):
         machine = data.split(":", 1)[1]
