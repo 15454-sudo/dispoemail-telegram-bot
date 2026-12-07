@@ -49,7 +49,7 @@ START_TIME = time.time()
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 
 STATE_LOCK = __import__("threading").RLock()
-STATE = {"offset": 0, "subscribers": [], "accounts": [], "gh_repo": ""}
+STATE = {"offset": 0, "subscribers": [], "accounts": [], "gh_repo": "", "owners": []}
 
 
 # --------------------------------------------------------------------------- #
@@ -67,10 +67,16 @@ def load_state():
                         "subscribers": d.get("subscribers", []) or [],
                         "accounts": d.get("accounts", []) or [],
                         "gh_repo": d.get("gh_repo", "") or "",
+                        "owners": d.get("owners", []) or [],
                     }
                 )
         except Exception as e:
             print("[state] ошибка чтения:", e)
+
+    # Владельцы: один раз сеются из подписчиков и больше не уменьшаются,
+    # чтобы /stop не открывал бота посторонним.
+    if not STATE.get("owners") and STATE.get("subscribers"):
+        STATE["owners"] = list(STATE["subscribers"])
 
 
 def save_state():
@@ -156,11 +162,14 @@ def esc(t):
 # --------------------------------------------------------------------------- #
 def allowed_ids():
     """Кому разрешено пользоваться ботом: ALLOWED_CHAT_IDS (через запятую)
-    или текущие подписчики (владелец)."""
+    или список владельцев (не путать с подписчиками — владелец не удаляется)."""
     raw = (os.environ.get("ALLOWED_CHAT_IDS") or "").strip()
     if raw:
         return {x.strip() for x in raw.split(",") if x.strip()}
-    return {str(x) for x in STATE.get("subscribers", [])}
+    ids = {str(x) for x in STATE.get("owners", [])}
+    if not ids:
+        ids = {str(x) for x in STATE.get("subscribers", [])}
+    return ids
 
 
 def is_allowed(chat_id):
@@ -414,7 +423,9 @@ def account_list_text():
 def subscribe(chat_id):
     if chat_id not in STATE["subscribers"]:
         STATE["subscribers"].append(chat_id)
-        save_state()
+    if not STATE.get("owners"):
+        STATE["owners"] = [chat_id]
+    save_state()
 
 
 def unsubscribe(chat_id):
