@@ -1,0 +1,98 @@
+name: DispoEmail bot
+
+# Запуск на серверах GitHub.
+# Токен бота и ключ шифрования состояния берутся из Secrets — в коде их нет.
+on:
+  workflow_dispatch:          # ручной запуск (кнопка Run workflow)
+  schedule:
+    - cron: "0 */5 * * *"     # каждые 5 часов; задания перекрываются через очередь
+
+# Не даём двум экземплярам работать одновременно (иначе конфликт getUpdates).
+concurrency:
+  group: dispoemail-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: write             # нужно, чтобы сохранять состояние обратно в репозиторий
+
+env:
+  TOTAL_RUNTIME: "20400"      # 5ч40м на всё задание (лимит GitHub — 6ч)
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355      # < 6 часов
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Восстановить состояние (расшифровать)
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ -f state.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -salt -in state.enc -out state.json -pass pass:"$STATE_KEY"
+            echo "✅ состояние восстановлено"
+          else
+            echo "ℹ️ state.enc нет — старт с чистого состояния"
+          fi
+
+      # ------------------------------------------------------------------
+      #  СТОРОЖ: держит бота живым всё отведённое время.
+      #  Если процесс падает — перезапускает его через 15 секунд.
+      #  Каждый запуск ограничен оставшимся временем (MAX_RUNTIME).
+      # ------------------------------------------------------------------
+      - name: Запустить бота (сторож)
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          POLL_INTERVAL: "10"
+        run: |
+          END=$(( $(date +%s) + TOTAL_RUNTIME ))
+          attempt=0
+          while :; do
+            REM=$(( END - $(date +%s) ))
+            if [ "$REM" -le 0 ]; then
+              echo "[сторож] время вышло — штатное завершение"
+              break
+            fi
+            attempt=$((attempt+1))
+            if [ "$attempt" -gt 100 ]; then
+              echo "[сторож] слишком много перезапусков (100) — сдаюсь до следующего расписания"
+              break
+            fi
+            echo "[сторож] запуск #$attempt, осталось ${REM}с"
+            MAX_RUNTIME="$REM" python3 -u dispoemail_bot.py
+            code=$?
+            if [ "$code" -eq 0 ]; then
+              echo "[сторож] бот завершился штатно"
+              break
+            fi
+            echo "[сторож] ⚠️ бот упал (код $code), перезапуск через 15с"
+            sleep 15
+          done
+
+      - name: Сохранить состояние (зашифровать)
+        if: always()
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ ! -f state.json ]; then
+            echo "state.json нет — сохранять нечего"
+            exit 0
+          fi
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in state.json -out state.enc -pass pass:"$STATE_KEY"
+          rm -f state.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.enc
+          if git diff --cached --quiet; then
+            echo "состояние не изменилось"
+          else
+            git commit -m "bot: состояние $(date -u +%FT%TZ)"
+            git push
+          fi
