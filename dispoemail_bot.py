@@ -43,6 +43,11 @@ CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
 # Как часто (в секундах) бот проверяет ящики на новые письма
 POLL_INTERVAL = int(os.environ.get("POLL_INTERVAL", "8"))
+
+# Ограничение времени работы (секунды). 0 — без ограничения.
+# Нужно для GitHub Actions, где задание живёт максимум ~6 часов.
+MAX_RUNTIME = int(os.environ.get("MAX_RUNTIME", "0"))
+START_TIME = time.time()
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/125.0 Safari/537.36")
 
@@ -824,6 +829,10 @@ def poller_loop():
 def updates_loop():
     print("[bot] запущен, слушаю Telegram…")
     while True:
+        if MAX_RUNTIME and time.time() - START_TIME >= MAX_RUNTIME:
+            print("[bot] достигнут лимит времени (MAX_RUNTIME), завершаюсь штатно")
+            save_state()
+            return
         try:
             params = {"timeout": 25, "offset": STATE["offset"],
                       "allowed_updates": ["message", "callback_query"]}
@@ -880,10 +889,22 @@ def selftest():
 #  Точка входа
 # --------------------------------------------------------------------------- #
 
+def _graceful_exit(signum, frame):
+    """При SIGTERM/SIGINT сохраняем состояние и выходим (важно для CI)."""
+    print("[bot] получен сигнал %s, сохраняю состояние" % signum)
+    try:
+        save_state()
+    finally:
+        os._exit(0)
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         selftest()
         return
+    import signal
+    signal.signal(signal.SIGTERM, _graceful_exit)
+    signal.signal(signal.SIGINT, _graceful_exit)
     if not TOKEN:
         print("ОШИБКА: не задан токен Telegram-бота.\n"
               "  Вариант 1: export TG_BOT_TOKEN=\"123456:ABC...\"\n"
