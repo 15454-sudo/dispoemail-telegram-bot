@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Защитный хук: не даёт закоммитить токен Telegram-бота или другие секреты.
+# Включить:  git config core.hooksPath .githooks
+set -e
+
+# 1) Запрещённые имена файлов
+forbidden=$(git diff --cached --name-only | grep -E '(^|/)(env\.sh|config\.json|\.env)$' || true)
+if [ -n "$forbidden" ]; then
+  echo "⛔ В коммит попал файл с секретом:"
+  echo "$forbidden"
+  echo "Уберите его из индекса:  git rm --cached <файл>"
+  exit 1
+fi
+
+# 2) Поиск токена по шаблону <digits>:<secret>
+if git diff --cached -U0 | grep -E '^\+' | grep -qE '[0-9]{6,}:[A-Za-z0-9_-]{30,}'; then
+  echo "⛔ Похоже, в коммит попал токен бота. Прервано."
+  exit 1
+fi
+
+exit 0
